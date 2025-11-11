@@ -1,0 +1,75 @@
+pipeline {
+    agent any
+    
+    // Define external variables like the deployment server SSH details
+    environment {
+        DEPLOY_USER = 'ubuntu'
+        DEPLOY_HOST = '<YOUR_EC2_PUBLIC_IP>'
+        FRONTEND_DIR = '/var/www/frontend' // Example path on your Ubuntu server
+        BACKEND_DIR = '/var/www/backend'   // Example path on your Ubuntu server
+        // Note: Database setup is often handled separately (e.g., RDS or an instance).
+    }
+
+    stages {
+        stage('Checkout Code') {
+            steps {
+                // The Git plugin handles checking out the entire repo
+                checkout scm
+            }
+        }
+        
+        stage('Build Frontend') {
+            steps {
+                dir('frontend') {
+                    // Example: npm install and build for a React/Vue app
+                    sh 'npm install'
+                    sh 'npm run build'
+                }
+            }
+        }
+        
+        stage('Build Backend') {
+            steps {
+                dir('backend') {
+                    // Example: Build a Java (Maven) or Node.js application
+                    sh 'mvn clean package' // or 'npm install'
+                }
+            }
+        }
+        
+        stage('Deploy Frontend') {
+            // Use the SSH private key credential to connect and deploy
+            agent { label 'master' } // Ensure this runs on a node with SSH access
+            steps {
+                sshagent(credentials: ['<YOUR_SSH_CREDENTIAL_ID>']) {
+                    sh "ssh -o StrictHostKeyChecking=no ${env.DEPLOY_USER}@${env.DEPLOY_HOST} 'rm -rf ${env.FRONTEND_DIR}/*'"
+                    // Copy the built artifacts (e.g., the 'dist' or 'build' folder)
+                    sh "scp -r frontend/build/* ${env.DEPLOY_USER}@${env.DEPLOY_HOST}:${env.FRONTEND_DIR}"
+                    // Restart your web server (e.g., Nginx) on the deployment server
+                    sh "ssh ${env.DEPLOY_USER}@${env.DEPLOY_HOST} 'sudo systemctl restart nginx'"
+                }
+            }
+        }
+        
+        stage('Deploy Backend') {
+            steps {
+                sshagent(credentials: ['<YOUR_SSH_CREDENTIAL_ID>']) {
+                    sh "ssh -o StrictHostKeyChecking=no ${env.DEPLOY_USER}@${env.DEPLOY_HOST} 'rm -rf ${env.BACKEND_DIR}/*'"
+                    // Copy the application binary/files (e.g., .jar file or Node files)
+                    sh "scp -r backend/target/*.jar ${env.DEPLOY_USER}@${env.DEPLOY_HOST}:${env.BACKEND_DIR}" 
+                    // Restart your backend service (e.g., a systemd service)
+                    sh "ssh ${env.DEPLOY_USER}@${env.DEPLOY_HOST} 'sudo systemctl restart backend-app'"
+                }
+            }
+        }
+        
+        stage('Database Initialization') {
+            // This is often run only once, or to apply migrations/schema updates
+            steps {
+                // If using a separate RDS/DynamoDB, you may run migration scripts here
+                // Example: Run database migration script using SSH
+                echo "Skipping database deployment for simplicity. Typically runs migrations."
+            }
+        }
+    }
+}
